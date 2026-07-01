@@ -1,0 +1,326 @@
+# 智能招聘评估系统 — 设计文档
+
+**日期：** 2026-06-30
+**状态：** 待评审
+
+---
+
+## 1. 项目概述
+
+一个基于多 Agent 协同的智能招聘评估系统。用户提交岗位描述和多份候选人简历，系统自动产出可指导面试决策的综合评估报告。
+
+**核心价值：** 模拟真实招聘中多方会审的天然过程——简历筛选、面试策略、技术审核由不同 Agent 独立并行判断，最后综合决策，避免单一视角偏差。
+
+**技术目标：**
+- 全 Go 技术栈，不依赖 Python
+- 直接调用 LLM API（OpenAI 兼容协议），不引入重型 Agent 框架
+- 利用 Go goroutine 实现候选人并行 + Agent 并行
+
+---
+
+## 2. 架构总览
+
+### 2.1 架构图
+
+```
+用户提交（岗位JD + N份简历 + 作品集链接）
+              │
+              ▼
+    ┌─────────────────────┐
+    │   Orchestrator      │
+    │   (任务调度中心)      │
+    └──────┬──────────────┘
+           │
+           ├── 对每个候选人，并行启动 3 个 Agent ──┐
+           │                                       │
+    ┌──────▼──────┐  ┌──────▼──────┐  ┌──────────▼────────┐
+    │ Resume      │  │ Interview   │  │ Tech Review        │
+    │ Agent       │  │ Agent       │  │ Agent              │
+    │ 简历信息    │  │ 面试策略    │  │ 技术深度&真实性     │
+    │ 提取+对比   │  │ 定制出题    │  │ 评估 (可选)        │
+    └──────┬──────┘  └──────┬──────┘  └──────────┬────────┘
+           │                │                    │
+           └────────────────┼────────────────────┘
+                            │  每位候选人的 3 份评估报告
+                            ▼
+                  ┌─────────────────────┐
+                  │   Decision Agent    │
+                  │   综合排名 + 建议    │
+                  └─────────────────────┘
+                            │
+                            ▼
+                    最终评估报告
+```
+
+### 2.2 Agent 协作模式
+
+**候选人间并行，候选人的 Agent 间也并行。**
+
+- Orchestrator 为每个候选人启动一个 goroutine
+- 每个候选人内部用 `errgroup` 并行执行 3 个 Agent
+- 所有结果通过 channel 汇总
+- 最后调用 Decision Agent 生成综合报告
+
+---
+
+## 3. Agent 职责定义
+
+所有 Agent 实现统一接口，采用 **Direct Structured Evaluation** 模式：
+- 输入一次性给齐，Agent 不调外部工具、不循环
+- Prompt 要求 Chain-of-Thought 分析后输出结构化 JSON
+- 返回反序列化为强类型 Go struct
+
+### 3.1 Agent 接口
+
+```go
+type Agent interface {
+    Name() string
+    Evaluate(ctx context.Context, input *AgentInput) (*AgentOutput, error)
+}
+```
+
+### 3.2 Resume Agent（简历评估）
+
+| 项 | 说明 |
+|---|---|
+| **职责** | 解析简历，提取结构化信息，与岗位做匹配度评分 |
+| **输入** | 岗位 JD + 单个候选人简历文本 |
+| **输出** | 结构化简历摘要（技能/经验/学历）；岗位匹配度评分（0-100）；疑点和亮点标记 |
+| **不做的事** | 不评价技术深度（Tech Review Agent 的事）；不出面试题 |
+
+### 3.3 Interview Agent（面试策略）
+
+| 项 | 说明 |
+|---|---|
+| **职责** | 根据岗位要求 + 简历分析结果，为候选人定制面试问题和评估维度 |
+| **输入** | 岗位 JD + 候选人原始简历（由 Orchestrator 直接提供，不依赖 Resume Agent） |
+| **输出** | 针对性技术问题（按能力分级）；行为面试题（针对疑点/亮点）；面试评分维度表 |
+| **不做的事** | 不重新评估简历内容；不做最终决策 |
+
+### 3.4 Tech Review Agent（技术审核 / 可选）
+
+| 项 | 说明 |
+|---|---|
+| **职责** | 评估候选人代码/作品集的技术深度、原创性和质量 |
+| **输入** | 岗位 JD + 候选人作品集（GitHub 链接、项目文档等），无材料时返回 "无可评估" |
+| **输出** | 技术栈匹配度；代码质量评估；项目真实性分析；技术深度评级 |
+| **启用条件** | 岗位类型为技术岗时由 Orchestrator 启用，非技术岗跳过 |
+
+### 3.5 Decision Agent（综合决策）
+
+| 项 | 说明 |
+|---|---|
+| **职责** | 汇总所有 Agent 评估结果，生成排名和决策建议 |
+| **输入** | 所有候选人的全部评估报告 |
+| **输出** | 候选人综合排名；每人优势/风险总结；面试优先级建议（分梯队）；最终评估报告 |
+| **核心能力** | 识别矛盾（如简历评分高但技术审核低）；加权综合；给出可解释的推荐 |
+
+### 3.6 岗位类型与 Agent 组合
+
+| 岗位类型 | 启用的 Agent |
+|----------|-------------|
+| tech | Resume + Interview + Tech Review |
+| non-tech | Resume + Interview |
+
+---
+
+## 4. 数据流
+
+```
+JobDescription + [Candidate{A, B, C}]
+    │
+    ├── ResumeAgent(CandidateA) ────┐
+    ├── InterviewAgent(CandidateA) ──┤── 并行 ──→ DecisionAgent ──→ Report
+    ├── TechReviewAgent(CandidateA) ─┘
+    │
+    ├── ResumeAgent(CandidateB) ────┐
+    ├── InterviewAgent(CandidateB) ──┤── 并行
+    ├── TechReviewAgent(CandidateB) ─┘
+    │
+    └── ... (CandidateC 同理)
+```
+
+- Resume Agent 和 Interview Agent 之间不存在数据依赖——Interview Agent 需要简历信息，由 Orchestrator 作为共享输入提供，而非 Agent 间直接传递
+- Tech Review Agent 完全独立，与其他两个 Agent 无依赖
+- Decision Agent 必须等待所有候选人评估完成后执行
+
+---
+
+## 5. 项目代码结构
+
+```
+muilAgent/
+├── cmd/
+│   └── server/
+│       └── main.go              # 入口：启动 HTTP 服务
+├── internal/
+│   ├── agent/
+│   │   ├── agent.go             # Agent 接口定义
+│   │   ├── resume.go            # Resume Agent 实现
+│   │   ├── interview.go         # Interview Agent 实现
+│   │   ├── techreview.go        # Tech Review Agent（可选启用）
+│   │   └── decision.go          # Decision Agent 实现
+│   ├── orchestrator/
+│   │   └── orchestrator.go      # 调度中心：并发控制、结果收集
+│   ├── llm/
+│   │   ├── client.go            # LLM HTTP 客户端（OpenAI 兼容）
+│   │   ├── prompt.go            # Prompt 加载与管理
+│   │   └── prompts/
+│   │       ├── resume_system.txt
+│   │       ├── interview_system.txt
+│   │       ├── techreview_system.txt
+│   │       └── decision_system.txt
+│   ├── model/
+│   │   ├── candidate.go         # 岗位、候选人、简历 数据模型
+│   │   ├── assessment.go        # 各 Agent 评估结果模型
+│   │   └── report.go            # 最终报告模型
+│   ├── api/
+│   │   ├── handler.go           # HTTP 接口处理
+│   │   └── router.go            # 路由注册
+│   └── config/
+│       └── config.go            # 配置（API Key、模型选择、超时等）
+├── docs/
+│   └── superpowers/
+│       └── specs/
+│           └── 2026-06-30-recruitment-evaluation-system-design.md
+├── go.mod
+└── go.sum
+```
+
+---
+
+## 6. API 设计
+
+### 6.1 提交评估任务
+
+```
+POST /api/v1/evaluate
+Content-Type: application/json
+```
+
+**请求体：**
+
+```json
+{
+  "job": {
+    "title": "后端开发工程师",
+    "type": "tech",
+    "description": "负责核心API设计与实现，要求5年以上Go经验..."
+  },
+  "candidates": [
+    {
+      "name": "张三",
+      "resume_text": "张三，10年工作经验...",
+      "portfolio_urls": ["https://github.com/zhangsan/project"]
+    }
+  ]
+}
+```
+
+**响应体：** 同步返回完整评估报告（结构见附录）。V1 为同步模式，候选人少于 10 个时足够；未来可扩展异步轮询模式。
+
+---
+
+## 7. 技术选型
+
+| 组件 | 选择 | 理由 |
+|------|------|------|
+| 语言 | Go 1.26 | 用户偏好，并发能力适合 Agent 并行 |
+| LLM 调用 | 直接 HTTP（OpenAI 兼容 API） | 不引入 Agent 框架，轻量可控 |
+| HTTP 框架 | `net/http` + 轻量路由 | 标准库优先，不引入重框架 |
+| 并发控制 | `golang.org/x/sync/errgroup` | 标准并发工具，简洁可靠 |
+| JSON | `encoding/json` | 标准库够用 |
+| 配置 | 环境变量 + 配置文件 | 标准 Go 实践 |
+
+**不依赖：** langchaingo、LangChain、AutoGen 等任何 Agent 框架。
+
+---
+
+## 8. 错误处理
+
+### 8.1 LLM 调用层
+
+| 错误类型 | 处理策略 |
+|----------|----------|
+| 网络超时 | 重试 3 次（指数退避），最终失败标记候选人为 "评估失败" |
+| API 限流 | 等待后重试，超过上限标记候选人为 "评估失败" |
+| 返回 JSON 格式不符 | 重试 1 次（调整 prompt 要求重新格式化），仍失败则记录原始返回并报错 |
+| Token 超限 | 截断简历文本，记录警告日志 |
+
+### 8.2 Agent 层
+
+| 场景 | 处理 |
+|------|------|
+| 输入无效（空简历/乱码） | 返回明确错误信息，不传给 LLM |
+| LLM 返回解析失败 | 记录原始 LLM 返回内容，便于调试 |
+| 无评估材料（如无作品集） | 返回 "无可评估材料" 标记，非错误 |
+
+### 8.3 Orchestrator 层
+
+| 场景 | 处理 |
+|------|------|
+| 单个候选人评估失败 | 不阻塞其他候选人，报告中标记该候选人为 "评估失败" |
+| 全部候选人失败 | 返回整体失败状态，附带所有详细错误信息 |
+| Decision Agent 失败 | 降级：不生成综合报告，直接返回各候选人原始评估结果 |
+
+---
+
+## 9. 测试策略
+
+| 测试层 | 测什么 | 怎么测 |
+|--------|--------|--------|
+| 单元测试 | Agent 输入校验、输出 JSON 解析、Prompt 构建 | 纯逻辑，不调 LLM |
+| 集成测试 | Orchestrator 调度逻辑、并发正确性、错误隔离 | Mock LLM Client，注入预设返回 |
+| LLM 回归测试 | Prompt 变更后输出格式是否仍然正确 | 录制的 LLM 返回 fixture 回放 |
+| 端到端 | 完整流程能否跑通 | 真实 API Key，少量简历，人工检查报告质量 |
+
+**核心原则：CI 不依赖真实 LLM 调用。** LLM 返回用 fixture 文件录制，CI 中回放验证。
+
+---
+
+## 10. 不做的（YAGNI）
+
+- ❌ 不做异步任务队列（V1 同步足够）
+- ❌ 不做 Agent 间直接通信（由 Orchestrator 集中协调）
+- ❌ 不做 Prompt 动态生成（V1 用固定模板，改 Prompt 直接改文件）
+- ❌ 不做 ReAct/Plan-Execute 模式（评估任务是一次性分析，不需要工具调用循环）
+- ❌ 不做数据库持久化（V1 无状态服务，评估结果直接返回）
+- ❌ 不做用户认证/权限
+
+---
+
+## 附录：最终输出报告结构
+
+```json
+{
+  "job_title": "后端开发工程师",
+  "job_type": "tech",
+  "rankings": [
+    {
+      "rank": 1,
+      "name": "张三",
+      "scores": {
+        "resume_match": 85,
+        "tech_depth": "深度可信",
+        "overall": 88
+      },
+      "tier": "first",
+      "strengths": ["5年后端经验", "主导过千万级QPS系统重构"],
+      "risks": ["最近半年经历空白，需面试确认原因"],
+      "interview_focus": ["系统设计能力", "团队协作冲突处理"],
+      "custom_questions": [
+        {
+          "category": "技术架构",
+          "question": "你提到千万QPS重构，流量高峰时缓存击穿怎么处理的？"
+        }
+      ]
+    }
+  ],
+  "recommendation": {
+    "first_tier": ["张三"],
+    "second_tier": ["李四", "赵六"],
+    "third_tier": ["王五", "孙七"],
+    "summary": "建议优先面试第一梯队候选人"
+  }
+}
+```
