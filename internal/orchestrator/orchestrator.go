@@ -111,6 +111,8 @@ func (o *Orchestrator) evaluateCandidate(
 	// ---------- step 2: Interview + TechReview in parallel ----------
 	eg, egCtx := errgroup.WithContext(ctx)
 
+	var interviewErr, techErr error
+
 	eg.Go(func() error {
 		interviewInput := &agent.AgentInput{
 			JobDescription:   job.Description,
@@ -119,7 +121,7 @@ func (o *Orchestrator) evaluateCandidate(
 		out, err := o.interviewAgent.Evaluate(egCtx, interviewInput)
 		if err != nil {
 			log.Printf("[%s] Interview Agent error: %v", candidate.Name, err)
-			assessment.Errors = append(assessment.Errors, fmt.Sprintf("interview: %v", err))
+			interviewErr = err
 			return nil // do not cancel sibling
 		}
 		assessment.Interview = out.Interview
@@ -137,7 +139,7 @@ func (o *Orchestrator) evaluateCandidate(
 			out, err := o.techReviewAgent.Evaluate(egCtx, techInput)
 			if err != nil {
 				log.Printf("[%s] Tech Review Agent error: %v", candidate.Name, err)
-				assessment.Errors = append(assessment.Errors, fmt.Sprintf("tech_review: %v", err))
+				techErr = err
 				return nil
 			}
 			assessment.TechReview = out.TechReview
@@ -146,6 +148,15 @@ func (o *Orchestrator) evaluateCandidate(
 	}
 
 	eg.Wait()
+
+	// Merge errors after both goroutines complete (avoids data race).
+	if interviewErr != nil {
+		assessment.Errors = append(assessment.Errors, "interview: "+interviewErr.Error())
+	}
+	if techErr != nil {
+		assessment.Errors = append(assessment.Errors, "tech_review: "+techErr.Error())
+	}
+
 	return assessment
 }
 
