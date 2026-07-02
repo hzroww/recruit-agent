@@ -111,10 +111,11 @@ type Agent interface {
 
 | 项 | 说明 |
 |---|---|
-| **职责** | 评估候选人代码/作品集的技术深度、原创性和质量 |
-| **输入** | 岗位 JD + 候选人作品集（GitHub 链接、项目文档等），无材料时返回 "无可评估材料" |
-| **输出** | 技术栈匹配度；代码质量评估；项目真实性分析；技术深度评级 |
+| **职责** | 评估代码/作品集的技术深度和真实性——将简历声称的能力与实际代码做交叉验证 |
+| **输入** | 岗位 JD + Resume Agent 输出的结构化简历（含声称的技能/项目经历）+ 作品集链接（Orchestrator 直接传入） |
+| **输出** | 技术栈匹配度；代码质量评估；**简历声称 vs 实际代码一致性分析**；技术深度评级 |
 | **启用条件** | 岗位类型为技术岗时由 Orchestrator 启用，非技术岗跳过 |
+| **依赖** | 同一候选人的 Resume Agent 必须先完成；无作品集链接时返回 "无可评估材料" |
 
 ### 3.5 Decision Agent（综合决策）
 
@@ -158,14 +159,14 @@ JobDescription + [Candidate{A, B, C}]
     │
     │  候选人之间并行
     │
-    ├── CandidateA ── ResumeAgent ── 结构化简历 ──┬── InterviewAgent ──┐
-    │                                            └── TechReviewAgent ──┤
-    │                                                                  │
-    ├── CandidateB ── ResumeAgent ── 结构化简历 ──┬── InterviewAgent ──┤
-    │                                            └── TechReviewAgent ──┤
-    │                                                                  │
-    └── CandidateC ── ResumeAgent ── 结构化简历 ──┬── InterviewAgent ──┤
-                                                 └── TechReviewAgent ──┘
+    ├── CandidateA ── ResumeAgent ── 结构化简历 ──┬── InterviewAgent ────┐
+    │                           + 作品集链接 ────┼── TechReviewAgent ────┤
+    │                                            │                       │
+    ├── CandidateB ── ResumeAgent ── 结构化简历 ──┬── InterviewAgent ────┤
+    │                           + 作品集链接 ────┼── TechReviewAgent ────┤
+    │                                            │                       │
+    └── CandidateC ── ResumeAgent ── 结构化简历 ──┬── InterviewAgent ────┤
+                                + 作品集链接 ────┼── TechReviewAgent ────┘
                                                                   │
                                                        所有评估结果
                                                                   │
@@ -176,9 +177,10 @@ JobDescription + [Candidate{A, B, C}]
                                                               Report
 ```
 
-- **Resume Agent 先跑**：原始简历只需被 LLM "理解"一次，产出结构化简历供后续复用
-- **Interview + Tech Review 并行**：Resume 完成后，两者无数据依赖，并行执行
-- **Decision Agent 最后**：拿到所有人的全部评估，做横向对比，生成排名和推荐
+- **Resume Agent 先跑**：产出结构化简历（技能、项目经历、疑点、亮点），供两个下游 Agent 复用
+- **Interview + Tech Review 并行**：Resume 完成后，两者并行。Interview 用结构化简历出题；Tech Review 用结构化简历 + 作品集链接做交叉验证（简历声称 vs 实际代码）
+- **作品集链接**：Orchestrator 和结构化简历一起传给 Tech Review，不经过 Resume Agent
+- **Decision Agent 最后**：汇总所有评估，做横向对比和排名
 
 ---
 
