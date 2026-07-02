@@ -181,17 +181,19 @@ func (o *Orchestrator) makeDecision(
 		// Degrade gracefully — return an empty report.
 		log.Printf("Decision Agent failed: %v, returning empty report", err)
 		return &model.Report{
-			JobTitle: job.Description[:min(50, len(job.Description))],
+			JobTitle: job.Title,
 			JobType:  job.Type,
 		}, nil
 	}
 
 	if out.Report == nil {
 		return &model.Report{
-			JobTitle: job.Description[:min(50, len(job.Description))],
+			JobTitle: job.Title,
 			JobType:  job.Type,
 		}, nil
 	}
 
+	out.Report.JobTitle = job.Title
+	out.Report.JobType = job.Type
 	return out.Report, nil
 }
