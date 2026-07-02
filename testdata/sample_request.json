@@ -1,0 +1,21 @@
+{
+  "job": {
+    "title": "后端开发工程师",
+    "type": "tech",
+    "description": "负责核心API设计与实现，要求5年以上Go开发经验，熟悉分布式系统"
+  },
+  "candidates": [
+    {
+      "name": "张三",
+      "resume_text": "张三，10年工作经验。2019-2024在ABC科技任高级后端工程师，主导千万级QPS系统重构。精通Go、Redis、K8s。GitHub: github.com/zhangsan",
+      "portfolio_texts": [
+        "GitHub项目：微服务框架，2000+ star。主要用Go实现服务注册发现、负载均衡、熔断机制。代码结构清晰，测试覆盖率80%。"
+      ]
+    },
+    {
+      "name": "李四",
+      "resume_text": "李四，2年工作经验。2023-2025在XYZ公司做后端开发，参与API开发。熟悉Go语言。",
+      "portfolio_texts": []
+    }
+  ]
+}
