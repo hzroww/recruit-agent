@@ -1,0 +1,105 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	backendmodel "muilAgent/backend/internal/model"
+)
+
+// CreateCandidate 处理 POST /api/v1/jobs/{jobID}/candidates
+func (h *Handler) CreateCandidate(w http.ResponseWriter, r *http.Request) {
+	jobID := r.PathValue("jobID")
+	userID := getUserID(r)
+
+	// 验证岗位存在且属于当前用户
+	var job backendmodel.JobModel
+	if result := h.db.Where("id = ? AND user_id = ?", jobID, userID).First(&job); result.Error != nil {
+		writeError(w, http.StatusNotFound, "job not found")
+		return
+	}
+
+	var req backendmodel.CreateCandidateRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	req.ResumeText = strings.TrimSpace(req.ResumeText)
+
+	if req.ResumeText == "" {
+		writeError(w, http.StatusBadRequest, "resume_text is required")
+		return
+	}
+
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		// 取简历前10个字符作默认名
+		name = req.ResumeText
+		if len(name) > 10 {
+			name = name[:10]
+		}
+	}
+
+	candidate := backendmodel.CandidateModel{
+		JobID:      job.ID,
+		Name:       name,
+		ResumeText: req.ResumeText,
+		FileName:   name + ".txt",
+		Status:     "pending",
+	}
+	if result := h.db.Create(&candidate); result.Error != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create candidate")
+		return
+	}
+
+	// 异步启动评估
+	evaluateAsync(h.db, h.orch, candidate.ID)
+
+	writeJSON(w, http.StatusCreated, candidate)
+}
+
+// ListCandidates 处理 GET /api/v1/jobs/{jobID}/candidates
+func (h *Handler) ListCandidates(w http.ResponseWriter, r *http.Request) {
+	jobID := r.PathValue("jobID")
+	userID := getUserID(r)
+
+	// 验证岗位存在且属于当前用户
+	var job backendmodel.JobModel
+	if result := h.db.Where("id = ? AND user_id = ?", jobID, userID).First(&job); result.Error != nil {
+		writeError(w, http.StatusNotFound, "job not found")
+		return
+	}
+
+	var candidates []backendmodel.CandidateModel
+	h.db.Where("job_id = ?", job.ID).Order("created_at ASC").Find(&candidates)
+
+	// 确保空数组返回 [] 而非 null
+	if candidates == nil {
+		candidates = []backendmodel.CandidateModel{}
+	}
+
+	writeJSON(w, http.StatusOK, candidates)
+}
+
+// GetCandidate 处理 GET /api/v1/jobs/{jobID}/candidates/{candidateID}
+func (h *Handler) GetCandidate(w http.ResponseWriter, r *http.Request) {
+	jobID := r.PathValue("jobID")
+	candidateID := r.PathValue("candidateID")
+	userID := getUserID(r)
+
+	// 验证岗位存在且属于当前用户
+	var job backendmodel.JobModel
+	if result := h.db.Where("id = ? AND user_id = ?", jobID, userID).First(&job); result.Error != nil {
+		writeError(w, http.StatusNotFound, "job not found")
+		return
+	}
+
+	var candidate backendmodel.CandidateModel
+	if result := h.db.Where("id = ? AND job_id = ?", candidateID, job.ID).First(&candidate); result.Error != nil {
+		writeError(w, http.StatusNotFound, "candidate not found")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, candidate)
+}
