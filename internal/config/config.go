@@ -7,11 +7,12 @@ import (
 )
 
 type Config struct {
-	APIKey     string
-	BaseURL    string
-	Model      string
-	MaxRetries int
-	TimeoutSec int
+	APIKey      string
+	BaseURL     string
+	Model       string
+	MaxRetries  int
+	TimeoutSec  int
+	DatabaseURL string
 }
 
 func Load() (*Config, error) {
@@ -25,6 +26,11 @@ func Load() (*Config, error) {
 	cfg.APIKey = os.Getenv("LLM_API_KEY")
 	if cfg.APIKey == "" {
 		return nil, fmt.Errorf("LLM_API_KEY environment variable is required")
+	}
+
+	cfg.DatabaseURL = os.Getenv("DATABASE_URL")
+	if cfg.DatabaseURL == "" {
+		cfg.DatabaseURL = "root:root@tcp(127.0.0.1:3306)/recruit_agent?charset=utf8mb4&parseTime=True&loc=Local"
 	}
 
 	return cfg, nil
