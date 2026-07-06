@@ -221,7 +221,10 @@ async function loadJob() {
 }
 
 async function loadCandidates() {
-  loadingCandidates.value = true
+  // 轮询时不设置 loading 状态，避免表格闪烁
+  if (!pollTimer) {
+    loadingCandidates.value = true
+  }
   try {
     candidates.value = await candidatesApi.listCandidates(jobId)
 
@@ -287,12 +290,12 @@ function tierTagType(tier: string): 'success' | 'warning' | 'info' {
 }
 
 function statusLabel(status: string) {
-  return ({ completed: '已完成', analyzing: '分析中', failed: '失败' } as Record<string, string>)[status] ?? status
+  return ({ pending: '待处理', completed: '已完成', analyzing: '分析中', failed: '失败' } as Record<string, string>)[status] ?? status
 }
 
 function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info' {
   return (
-    ({ completed: 'success', analyzing: 'warning', failed: 'danger' } as Record<
+    ({ pending: 'warning', completed: 'success', analyzing: 'warning', failed: 'danger' } as Record<
       string,
       'success' | 'warning' | 'danger'
     >)[status] ?? 'info'
