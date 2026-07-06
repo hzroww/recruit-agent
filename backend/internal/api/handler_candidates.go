@@ -72,7 +72,10 @@ func (h *Handler) ListCandidates(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var candidates []backendmodel.CandidateModel
-	h.db.Where("job_id = ?", job.ID).Order("created_at ASC").Find(&candidates)
+	if result := h.db.Where("job_id = ?", job.ID).Order("created_at ASC").Find(&candidates); result.Error != nil {
+		writeError(w, http.StatusInternalServerError, "failed to fetch candidates")
+		return
+	}
 
 	// 确保空数组返回 [] 而非 null
 	if candidates == nil {

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"time"
 
@@ -17,11 +18,20 @@ import (
 // 评估完成后将结果写入 candidates 表。
 func evaluateAsync(db *gorm.DB, orch *orchestrator.Orchestrator, candidateID uint) {
 	go func() {
+		var candidate backendmodel.CandidateModel
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[evaluator] panic recovering candidate %d: %v", candidateID, r)
+				db.Model(&candidate).Updates(map[string]interface{}{
+					"status":        "failed",
+					"error_message": fmt.Sprintf("panic: %v", r),
+				})
+			}
+		}()
 		// 短暂延迟确保 HTTP 响应已返回
 		time.Sleep(100 * time.Millisecond)
 
 		// 加载候选人
-		var candidate backendmodel.CandidateModel
 		if err := db.First(&candidate, candidateID).Error; err != nil {
 			log.Printf("[evaluator] candidate %d not found: %v", candidateID, err)
 			return
@@ -35,13 +45,23 @@ func evaluateAsync(db *gorm.DB, orch *orchestrator.Orchestrator, candidateID uin
 		}
 
 		// 更新状态为 analyzing
-		db.Model(&candidate).Update("status", "analyzing")
+		if err := db.Model(&candidate).Update("status", "analyzing").Error; err != nil {
+			log.Printf("[evaluator] update status to analyzing failed: %v", err)
+			return
+		}
 
 		// 构造 Agent 管道输入
+		desc := job.Description
+		if job.Requirements != "" {
+			desc += "\n\nRequirements:\n" + job.Requirements
+		}
+		if job.Responsibilities != "" {
+			desc += "\n\nResponsibilities:\n" + job.Responsibilities
+		}
 		agentJob := &agentmodel.Job{
 			Title:       job.Title,
 			Type:        agentmodel.JobType(job.Type),
-			Description: job.Description,
+			Description: desc,
 		}
 		agentCandidate := &agentmodel.Candidate{
 			Name:           candidate.Name,

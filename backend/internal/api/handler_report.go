@@ -21,7 +21,10 @@ func (h *Handler) GetReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var candidates []backendmodel.CandidateModel
-	h.db.Where("job_id = ? AND status = ?", job.ID, "completed").Find(&candidates)
+	if result := h.db.Where("job_id = ? AND status = ?", job.ID, "completed").Find(&candidates); result.Error != nil {
+		writeError(w, http.StatusInternalServerError, "failed to fetch candidates")
+		return
+	}
 
 	// 组装排名
 	rankings := make([]agentmodel.Ranking, 0, len(candidates))
