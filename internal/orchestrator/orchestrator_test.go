@@ -267,6 +267,60 @@ func TestOrchestrator_PartialCandidateFailureDoesNotBlockOthers(t *testing.T) {
 	// We got a report, so at least one candidate succeeded.
 }
 
+func TestEvaluateSingle_Success(t *testing.T) {
+	resumeResp := `{"skills":["Go"],"experience":[],"education":"本科","match_score":85,"highlights":[],"concerns":[],"vague_points":[]}`
+	interviewResp := `{"tech_questions":[],"behavior_questions":[],"score_dimensions":[]}`
+	techResp := `{"tech_stack_match":"匹配","code_quality":"好","consistency_analysis":"一致","depth_rating":"深度","no_material":false}`
+
+	mock := llm.NewMockClient([]string{resumeResp, interviewResp, techResp})
+	orch := New(
+		agent.NewResumeAgent(mock),
+		agent.NewInterviewAgent(mock),
+		agent.NewTechReviewAgent(mock),
+		agent.NewDecisionAgent(mock),
+	)
+
+	job := &model.Job{Title: "后端", Type: model.JobTypeTech, Description: "Go 工程师"}
+	candidate := &model.Candidate{Name: "测试", ResumeText: "5年 Go 经验"}
+
+	assessment := orch.EvaluateSingle(context.Background(), job, candidate)
+
+	if assessment.Resume == nil {
+		t.Fatal("expected Resume result")
+	}
+	if assessment.Interview == nil {
+		t.Fatal("expected Interview result")
+	}
+	if assessment.TechReview == nil {
+		t.Fatal("expected TechReview result for tech job")
+	}
+	if assessment.Resume.MatchScore != 85 {
+		t.Fatalf("expected match_score 85, got %d", assessment.Resume.MatchScore)
+	}
+}
+
+func TestEvaluateSingle_NonTechSkipsReview(t *testing.T) {
+	resumeResp := `{"skills":["运营"],"experience":[],"education":"本科","match_score":70,"highlights":[],"concerns":[],"vague_points":[]}`
+	interviewResp := `{"tech_questions":[],"behavior_questions":[],"score_dimensions":[]}`
+
+	mock := llm.NewMockClient([]string{resumeResp, interviewResp})
+	orch := New(
+		agent.NewResumeAgent(mock),
+		agent.NewInterviewAgent(mock),
+		agent.NewTechReviewAgent(mock),
+		agent.NewDecisionAgent(mock),
+	)
+
+	job := &model.Job{Title: "运营", Type: model.JobTypeNonTech, Description: "运营专员"}
+	candidate := &model.Candidate{Name: "测试", ResumeText: "3年运营经验"}
+
+	assessment := orch.EvaluateSingle(context.Background(), job, candidate)
+
+	if assessment.TechReview != nil {
+		t.Fatal("expected no TechReview for non-tech job")
+	}
+}
+
 func TestOrchestrator_EmptyCandidates(t *testing.T) {
 	orch := makeOrch(
 		llm.NewMockClient([]string{}),

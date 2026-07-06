@@ -89,6 +89,13 @@ func (o *Orchestrator) Run(ctx context.Context, req *model.EvaluateRequest) (*mo
 	return o.makeDecision(ctx, req.Job, assessments)
 }
 
+// EvaluateSingle evaluates a single candidate without running the Decision Agent.
+// This is used for async per-candidate evaluation — the caller stores the
+// returned CandidateAssessment and aggregates rankings later.
+func (o *Orchestrator) EvaluateSingle(ctx context.Context, job *model.Job, candidate *model.Candidate) *model.CandidateAssessment {
+	return o.evaluateCandidate(ctx, job, candidate, job.Type == model.JobTypeTech)
+}
+
 // evaluateCandidate runs the per-candidate pipeline.
 func (o *Orchestrator) evaluateCandidate(
 	ctx context.Context, job *model.Job, candidate *model.Candidate, isTech bool,
