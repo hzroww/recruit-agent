@@ -34,10 +34,11 @@ func (h *Handler) CreateCandidate(w http.ResponseWriter, r *http.Request) {
 
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
-		// 取简历前10个字符作默认名
+		// 取简历前10个字符作默认名（按 rune 切，中文友好）
 		name = req.ResumeText
-		if len(name) > 10 {
-			name = name[:10]
+		runes := []rune(name)
+		if len(runes) > 10 {
+			name = string(runes[:10])
 		}
 	}
 
