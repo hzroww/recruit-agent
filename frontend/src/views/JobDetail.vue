@@ -29,6 +29,48 @@
         </el-descriptions-item>
       </el-descriptions>
 
+      <div class="status-bar">
+        <el-alert
+          v-if="!job.scoring_ready"
+          title="正在分析岗位要求，分析完成后可上传候选人简历..."
+          type="warning"
+          show-icon
+          :closable="false"
+        />
+        <el-alert
+          v-else-if="candidates.length === 0"
+          title="岗位分析完成，请上传候选人简历"
+          type="info"
+          show-icon
+          :closable="false"
+        />
+        <el-alert
+          v-else-if="candidates.some((c) => c.status === 'pending' || c.status === 'analyzing')"
+          :title="`${candidates.filter((c) => c.status === 'completed').length}/${candidates.length} 个候选人评估完成`"
+          type="warning"
+          show-icon
+          :closable="false"
+        />
+        <el-alert
+          v-else-if="!candidates.some((c) => c.decision?.final_tier)"
+          title="所有候选人评估完成，点击「开始决策」生成最终排名"
+          type="success"
+          show-icon
+          :closable="false"
+        >
+          <template #default>
+            <el-button type="primary" size="small" :loading="deciding" @click="handleDecide">
+              开始决策
+            </el-button>
+          </template>
+        </el-alert>
+        <el-alert v-else :title="decidedAtTitle" type="success" show-icon :closable="false">
+          <template #default>
+            <el-button size="small" :loading="deciding" @click="handleDecide">重新决策</el-button>
+          </template>
+        </el-alert>
+      </div>
+
       <el-tabs v-model="activeTab" class="job-tabs" @tab-change="handleTabChange">
         <el-tab-pane label="候选人" name="candidates">
           <div class="candidates-toolbar">
@@ -88,6 +130,15 @@
           <el-skeleton v-if="loadingReport" :rows="4" animated />
           <template v-else-if="report">
             <el-alert
+              v-if="report.decision_pending"
+              title="当前为加权分临时排名，点击上方按钮生成 AI 综合评估"
+              type="info"
+              show-icon
+              :closable="false"
+              class="report-summary"
+            />
+            <el-alert
+              v-else
               :title="report.recommendation.summary"
               type="success"
               show-icon
@@ -155,6 +206,9 @@
               <el-table-column label="综合评分" width="100">
                 <template #default="{ row }">{{ row.scores.overall }}</template>
               </el-table-column>
+              <el-table-column label="决策理由" min-width="180" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.rationale || '—' }}</template>
+              </el-table-column>
               <el-table-column label="面试重点" min-width="200">
                 <template #default="{ row }">
                   <el-tag
@@ -186,10 +240,10 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { UploadFilled } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import * as jobsApi from '../api/jobs'
 import * as candidatesApi from '../api/candidates'
 import ResumeUploader from '../components/ResumeUploader.vue'
@@ -214,6 +268,12 @@ const activeTab = ref('candidates')
 const uploaderVisible = ref(false)
 const drawerVisible = ref(false)
 const selectedCandidate = ref<Candidate | null>(null)
+const deciding = ref(false)
+
+const decidedAtTitle = computed(() => {
+  const decidedAt = candidates.value.find((c) => c.decision?.decided_at)?.decision?.decided_at ?? ''
+  return `决策完成 · ${decidedAt.slice(0, 10)}`
+})
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
@@ -275,6 +335,31 @@ function handleUploaded(_candidate: Candidate) {
   }
 }
 
+async function handleDecide() {
+  try {
+    await ElMessageBox.confirm(
+      '将对所有已完成候选人进行综合评估，确定最终梯队和排名',
+      '确认决策',
+      { confirmButtonText: '开始决策', cancelButtonText: '取消', type: 'info' }
+    )
+  } catch {
+    return
+  }
+  deciding.value = true
+  try {
+    await jobsApi.triggerDecision(jobId)
+    ElMessage.success('决策完成')
+    await loadCandidates()
+    if (activeTab.value === 'report') {
+      await loadReport()
+    }
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.error || '决策失败，请重试')
+  } finally {
+    deciding.value = false
+  }
+}
+
 async function handleDelete(row: Candidate) {
   try {
     await candidatesApi.deleteCandidate(jobId, String(row.id))
@@ -301,12 +386,17 @@ function openDetailByName(name: string) {
 }
 
 function tierLabel(tier: string) {
-  return ({ first: '第一梯队', second: '第二梯队', third: '第三梯队' } as Record<string, string>)[tier] ?? tier
+  return (
+    ({ first: '第一梯队', second: '第二梯队', third: '第三梯队', pending: '待决策' } as Record<string, string>)[
+      tier
+    ] ??
+    (tier || '待决策')
+  )
 }
 
 function tierTagType(tier: string): 'success' | 'warning' | 'info' {
   return (
-    ({ first: 'success', second: 'warning', third: 'info' } as Record<string, 'success' | 'warning' | 'info'>)[
+    ({ first: 'success', second: 'warning', third: 'info', pending: 'info' } as Record<string, 'success' | 'warning' | 'info'>)[
       tier
     ] ?? 'info'
   )
@@ -364,6 +454,10 @@ onUnmounted(() => {
 }
 
 .job-info {
+  margin-bottom: 16px;
+}
+
+.status-bar {
   margin-bottom: 16px;
 }
 
