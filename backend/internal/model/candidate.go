@@ -17,6 +17,7 @@ type CandidateModel struct {
 	OverallScore *int           `json:"overall_score"`
 	Tier         string         `gorm:"size:16" json:"tier"`
 	Assessment   datatypes.JSON `gorm:"type:json" json:"assessment"`
+	Decision     datatypes.JSON `gorm:"type:json" json:"decision"`
 	ErrorMessage string         `gorm:"type:text" json:"-"`
 	CreatedAt    time.Time      `json:"uploaded_at"`
 	UpdatedAt    time.Time      `json:"-"`
