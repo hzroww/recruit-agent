@@ -22,7 +22,7 @@
       "rank": 1,
       "tier": "first",
       "rationale": "决策理由",
-      "overall_score": 92,
+      "scores": {"overall": 92},
       "strengths": ["优势"],
       "risks": ["风险"],
       "interview_focus": ["面试重点"],

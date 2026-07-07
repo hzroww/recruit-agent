@@ -26,5 +26,5 @@ export function getReport(jobId: string) {
 }
 
 export function triggerDecision(jobId: string) {
-  return http.post<Report>(`/jobs/${jobId}/decide`).then((res) => res.data)
+  return http.post<Report>(`/jobs/${jobId}/decide`, null, { timeout: 180000 }).then((res) => res.data)
 }
