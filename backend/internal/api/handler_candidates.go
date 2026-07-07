@@ -34,12 +34,8 @@ func (h *Handler) CreateCandidate(w http.ResponseWriter, r *http.Request) {
 
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
-		// 取简历前10个字符作默认名（按 rune 切，中文友好）
-		name = req.ResumeText
-		runes := []rune(name)
-		if len(runes) > 10 {
-			name = string(runes[:10])
-		}
+		writeError(w, http.StatusBadRequest, "name is required")
+		return
 	}
 
 	candidate := backendmodel.CandidateModel{
@@ -106,4 +102,32 @@ func (h *Handler) GetCandidate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, candidate)
+}
+
+// DeleteCandidate 处理 DELETE /api/v1/jobs/{jobID}/candidates/{candidateID}
+func (h *Handler) DeleteCandidate(w http.ResponseWriter, r *http.Request) {
+	jobID := r.PathValue("jobID")
+	candidateID := r.PathValue("candidateID")
+	userID := getUserID(r)
+
+	// 验证岗位存在且属于当前用户
+	var job backendmodel.JobModel
+	if result := h.db.Where("id = ? AND user_id = ?", jobID, userID).First(&job); result.Error != nil {
+		writeError(w, http.StatusNotFound, "job not found")
+		return
+	}
+
+	// 查找候选人
+	var candidate backendmodel.CandidateModel
+	if result := h.db.Where("id = ? AND job_id = ?", candidateID, job.ID).First(&candidate); result.Error != nil {
+		writeError(w, http.StatusNotFound, "candidate not found")
+		return
+	}
+
+	if result := h.db.Delete(&candidate); result.Error != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete candidate")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"message": "deleted"})
 }

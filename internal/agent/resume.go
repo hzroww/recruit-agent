@@ -72,5 +72,13 @@ func extractJSON(raw string) string {
 	if strings.HasSuffix(raw, "```") {
 		raw = strings.TrimSuffix(raw, "```")
 	}
-	return strings.TrimSpace(raw)
+	raw = strings.TrimSpace(raw)
+
+	// 只提取第一个 { 到最后一个 } 之间的内容，去掉 LLM 可能在末尾附加的分号、文字等
+	start := strings.Index(raw, "{")
+	end := strings.LastIndex(raw, "}")
+	if start != -1 && end != -1 && end > start {
+		raw = raw[start : end+1]
+	}
+	return raw
 }

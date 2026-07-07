@@ -62,9 +62,18 @@
             <el-table-column label="上传时间" width="170">
               <template #default="{ row }">{{ formatDateTime(row.uploaded_at) }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="100" fixed="right">
+            <el-table-column label="操作" width="160" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" @click.stop="openDetail(row)">查看详情</el-button>
+                <el-button link type="primary" @click.stop="openDetail(row)">详情</el-button>
+                <el-popconfirm
+                  title="确定删除该候选人？"
+                  confirm-button-text="删除"
+                  @confirm="handleDelete(row)"
+                >
+                  <template #reference>
+                    <el-button link type="danger" @click.stop>删除</el-button>
+                  </template>
+                </el-popconfirm>
               </template>
             </el-table-column>
           </el-table>
@@ -180,6 +189,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { UploadFilled } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import * as jobsApi from '../api/jobs'
 import * as candidatesApi from '../api/candidates'
 import ResumeUploader from '../components/ResumeUploader.vue'
@@ -262,6 +272,19 @@ function handleUploaded(_candidate: Candidate) {
   loadCandidates()
   if (activeTab.value === 'report') {
     loadReport()
+  }
+}
+
+async function handleDelete(row: Candidate) {
+  try {
+    await candidatesApi.deleteCandidate(jobId, String(row.id))
+    ElMessage.success('已删除')
+    loadCandidates()
+    if (activeTab.value === 'report') {
+      loadReport()
+    }
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.error || '删除失败')
   }
 }
 

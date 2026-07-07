@@ -30,6 +30,7 @@ func NewRouter(db *gorm.DB, orch *orchestrator.Orchestrator) http.Handler {
 	mux.HandleFunc("POST /api/v1/jobs/{jobID}/candidates", h.CreateCandidate)
 	mux.HandleFunc("GET /api/v1/jobs/{jobID}/candidates", h.ListCandidates)
 	mux.HandleFunc("GET /api/v1/jobs/{jobID}/candidates/{candidateID}", h.GetCandidate)
+	mux.HandleFunc("DELETE /api/v1/jobs/{jobID}/candidates/{candidateID}", h.DeleteCandidate)
 
 	// Report
 	mux.HandleFunc("GET /api/v1/jobs/{jobID}/report", h.GetReport)

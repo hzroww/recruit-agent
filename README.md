@@ -128,7 +128,7 @@ curl -X POST http://localhost:8080/api/v1/evaluate \
 
 ```
 muilAgent/
-├── main.go                    # 入口
+├── main.go                    # 真实后端入口（多 Agent 评估服务）
 ├── internal/
 │   ├── agent/                 # Agent 接口 + 4 个 Agent 实现
 │   ├── orchestrator/          # 并发调度（goroutine + errgroup）
@@ -136,11 +136,31 @@ muilAgent/
 │   ├── model/                 # 数据模型
 │   ├── api/                   # HTTP 接口
 │   └── config/                # 环境变量配置
+├── cmd/mockserver/            # 前端联调用的 mock 后端（登录/岗位/简历上传，写死假数据）
+├── frontend/                  # Vue3 + Element Plus 前端（登录、岗位管理、简历上传与评估展示）
 ├── testdata/                  # 测试数据
-└── docs/superpowers/          # 设计文档
-    ├── specs/                 # 需求规范
-    └── plans/                 # 实现计划
+└── docs/
+    ├── api/                   # 接口契约文档（当前对齐 mock 后端）
+    └── superpowers/           # 设计文档
+        ├── specs/             # 需求规范
+        └── plans/             # 实现计划
 ```
+
+## 前端 Demo（Mock 后端）
+
+`frontend/` 是一个可独立运行的简易前端，覆盖登录注册、创建岗位、上传简历（PDF/Word）、查看评估结果与梯队排名的完整流程。目前配合 `cmd/mockserver`（内存态、写死假评估数据）联调，尚未接入上方描述的真实多 Agent 管道——接口契约见 [docs/api/api-contract.md](docs/api/api-contract.md)，前端使用说明见 [frontend/README.md](frontend/README.md)。
+
+```bash
+# 终端 1：mock 后端（默认 :8080）
+go run ./cmd/mockserver
+
+# 终端 2：前端开发服务器（默认 :5173，已通过 vite proxy 转发 /api 到 mock 后端）
+cd frontend
+npm install
+npm run dev
+```
+
+打开 http://localhost:5173 即可注册账号、创建岗位、上传简历并查看假评估结果。
 
 ## 技术选型
 

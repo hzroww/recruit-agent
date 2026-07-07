@@ -17,3 +17,7 @@ export function listCandidates(jobId: string) {
 export function getCandidate(jobId: string, candidateId: string) {
   return http.get<Candidate>(`/jobs/${jobId}/candidates/${candidateId}`).then((res) => res.data)
 }
+
+export function deleteCandidate(jobId: string, candidateId: string) {
+  return http.delete(`/jobs/${jobId}/candidates/${candidateId}`).then((res) => res.data)
+}

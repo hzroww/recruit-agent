@@ -18,6 +18,10 @@ const resumeText = ref('')
 const submitting = ref(false)
 
 const handleSubmit = async () => {
+  if (!name.value.trim()) {
+    ElMessage.warning('请输入候选人姓名')
+    return
+  }
   if (!resumeText.value.trim()) {
     ElMessage.warning('请输入简历内容')
     return
@@ -54,8 +58,8 @@ const handleClose = () => {
     @close="handleClose"
   >
     <el-form label-width="80px">
-      <el-form-item label="候选人姓名">
-        <el-input v-model="name" placeholder="选填，不填则从简历中提取" maxlength="50" />
+      <el-form-item label="候选人姓名" required>
+        <el-input v-model="name" placeholder="请输入候选人姓名" maxlength="50" />
       </el-form-item>
       <el-form-item label="简历内容">
         <el-input
