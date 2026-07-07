@@ -50,11 +50,12 @@ Decision Agent（批量，所有已完成候选人）
 前端展示最终排名 & Report
 ```
 
-### 2.2 三个关键原则
+### 2.2 四个关键原则
 
 1. **LLM 定维度、代码算分数** — 维度和权重由 LLM 根据 JD 自由生成，加权计算由代码执行，消除 LLM 非确定性对数值的影响。
-2. **决策由人触发** — Decision Agent 不自动运行，用户上传完所有候选人后手动点击按钮。
-3. **原始数据不可变** — Decision Agent 只写 `decision` 字段和 `tier`/`overall_score`，不修改 `assessment` 原始结果。
+2. **ID 对齐、name 展示** — 维度用 snake_case `id` 做匹配 key，`name` 仅用于 UI 展示。即使 LLM 在简历打分时把维度名写成近义词或变体，只要 `id` 正确就能对齐。
+3. **决策由人触发** — Decision Agent 不自动运行，用户上传完所有候选人后手动点击按钮。
+4. **原始数据不可变** — Decision Agent 只写 `decision` 字段和 `tier`/`overall_score`，不修改 `assessment` 原始结果。
 
 ---
 
@@ -74,17 +75,37 @@ ScoringReady  bool           `gorm:"default:false" json:"scoring_ready"`
 ```json
 {
   "dimensions": [
-    {"name": "推荐系统实战经验", "weight": 0.30},
-    {"name": "大规模数据处理能力", "weight": 0.25},
-    {"name": "工程落地能力",       "weight": 0.20},
-    {"name": "技术栈广度",         "weight": 0.15},
-    {"name": "竞赛/开源贡献",      "weight": 0.10}
+    {
+      "id": "recommendation_experience",
+      "name": "推荐系统实战经验",
+      "weight": 0.30,
+      "description": "候选人在推荐系统领域的实际项目经验深度",
+      "rubric": "无相关经验:0-20, 基础了解:21-40, 独立负责过模块:41-60, 主导过完整系统:61-80, 行业标杆级:81-100"
+    },
+    {
+      "id": "data_scale_ability",
+      "name": "大规模数据处理能力",
+      "weight": 0.25,
+      "description": "处理 TB/PB 级数据的工程能力",
+      "rubric": "..."
+    },
+    {
+      "id": "engineering_delivery",
+      "name": "工程落地能力",
+      "weight": 0.20,
+      "description": "...",
+      "rubric": "..."
+    }
   ],
   "analyzed_at": "2026-07-07T10:00:00Z"
 }
 ```
 
-- `dimensions`：3~8 个维度，完全由 LLM 根据 JD 自由命名
+- `id`：**稳定标识符**，snake_case，LLM 生成后不再变化。Resume Agent 用 `id` 对齐维度，不靠 `name` 字符串匹配
+- `name`：展示用中文名，LLM 自由命名
+- `description`：该维度的具体含义说明，指导 Resume Agent 理解打分范围
+- `rubric`：打分锚点（0-100），减少 LLM 评分的主观漂移
+- `dimensions`：3~8 个，完全由 LLM 根据 JD 自由生成
 - `weight`：LLM 自由分配，代码在计算时归一化
 - `ScoringReady`：JD 分析完成后置为 true，候选人上传时检查此标记
 
@@ -127,8 +148,11 @@ type JobScoringConfig struct {
 }
 
 type ScoringDimension struct {
-    Name   string  `json:"name"`
-    Weight float64 `json:"weight"`
+    ID          string  `json:"id"`          // snake_case 稳定标识符，如 "recommendation_experience"
+    Name        string  `json:"name"`        // 展示用中文名
+    Weight      float64 `json:"weight"`
+    Description string  `json:"description"` // 维度说明，指导 LLM 打分
+    Rubric      string  `json:"rubric"`      // 打分锚点，如 "无相关经验:0-20, 基础:21-40, ..."
 }
 ```
 
@@ -136,10 +160,13 @@ type ScoringDimension struct {
 
 ```go
 type DimensionScore struct {
-    Name  string `json:"name"`
+    ID    string `json:"id"`    // 对应 ScoringDimension.ID，用于对齐
+    Name  string `json:"name"`  // LLM 可复述维度名，仅展示用
     Score int    `json:"score"` // 0-100
 }
 ```
+
+**对齐规则**：加权计算时用 `DimensionScore.ID` 匹配 `ScoringDimension.ID`，不依赖 `name` 字符串。即使 LLM 把维度名写成近义词或变体，只要 `id` 正确就能匹配。
 
 #### ResumeResult 变更
 
@@ -239,13 +266,22 @@ Job:
 ```json
 {
   "dimensions": [
-    {"name": "维度名", "weight": 0.30},
-    ...
+    {
+      "id": "recommendation_experience",
+      "name": "推荐系统实战经验",
+      "weight": 0.30,
+      "description": "候选人在推荐系统领域的实际项目经验深度，包括召回、排序、特征工程等环节",
+      "rubric": "无相关经验:0-20, 了解基本概念:21-40, 参与过推荐项目:41-60, 独立负责核心模块:61-80, 主导大型推荐系统:81-100"
+    }
   ]
 }
 ```
 
-`weight` 由 LLM 根据岗位要求的重要性自由分配，代码在计算时归一化确保和为 1.0。
+- `id`：snake_case，LLM 根据维度名生成，一旦生成不可变。例如"推荐系统实战经验" → `recommendation_experience`
+- `name`：中文展示名，LLM 自由命名
+- `weight`：LLM 根据岗位要求的重要性自由分配，代码在计算时归一化确保和为 1.0
+- `description`：该维度衡量什么的详细说明，Resume Agent 据此判断如何给简历打分
+- `rubric`：0-100 分的锚点描述，减少 LLM 评分的主观漂移，让同一份简历在不同轮次打分更稳定
 
 ### 4.5 落库
 
@@ -292,22 +328,36 @@ type AgentInput struct {
 ### 5.2 输出变更
 
 - 原有的 skills、experience、education、highlights、concerns、vague_points **保持不变**
-- `match_score` 改为 `dimension_scores`（LLM 输出逐项分数）+ 代码计算加权分
+- `match_score` 改为 `dimension_scores`：LLM 针对每个维度输出 `{id, name, score}`，其中 `id` 必须来自输入中的 `ScoringDimension.ID`，`name` 可复述或微调，仅用于前端展示
+- 代码用 `id` 对齐权重后计算加权分，不依赖 `name` 字符串匹配
 
 ### 5.3 加权计算（代码实现）
 
+用 `DimensionScore.ID` 匹配 `ScoringDimension.ID`，不依赖 `name`：
+
 ```go
-func computeWeightedScore(scores []DimensionScore, weights []ScoringDimension) float64 {
-    weightMap := normalizeWeights(weights)
+func computeWeightedScore(scores []DimensionScore, dimensions []ScoringDimension) float64 {
+    weightMap := make(map[string]float64)
+    totalWeight := 0.0
+    for _, d := range dimensions {
+        totalWeight += d.Weight
+    }
+    // 归一化
+    for _, d := range dimensions {
+        weightMap[d.ID] = d.Weight / totalWeight
+    }
+
     var total float64
     for _, s := range scores {
-        if w, ok := weightMap[s.Name]; ok {
+        if w, ok := weightMap[s.ID]; ok {
             total += float64(s.Score) * w
         }
     }
     return math.Round(total*10) / 10 // 保留一位小数
 }
 ```
+
+**防御**：如果 `DimensionScore.ID` 在 `weightMap` 中找不到，该维度不计入总分并记录 warning 日志，防止 LLM 捏造不存在的维度 ID。
 
 ### 5.4 候选人上传流程
 
@@ -356,7 +406,11 @@ Job:
 
 Candidates (completed):
   1. 张三
-     维度分: [{"岗位匹配度": 90}, {"项目深度": 75}, ...]
+     维度分: [
+       {"id": "recommendation_experience", "name": "推荐系统实战经验", "score": 90},
+       {"id": "data_scale_ability", "name": "大规模数据处理能力", "score": 75},
+       ...
+     ]
      加权总分: 83.5
      技术审核: {
        技术栈匹配: "候选人使用 Python/Spark...",
@@ -464,13 +518,17 @@ interface ResumeResult {
 }
 
 + interface DimensionScore {
-+   name: string
-+   score: number
++   id: string     // snake_case, 对应 ScoringDimension.id
++   name: string   // 展示名
++   score: number  // 0-100
 + }
 
 + interface ScoringDimension {
++   id: string
 +   name: string
 +   weight: number
++   description: string
++   rubric: string
 + }
 
 interface Candidate {
@@ -627,3 +685,5 @@ interface Ranking {
 | 3 | 候选人必须等待 JD 分析完成才能上传 | 避免没有维度时评估 |
 | 4 | Decision Agent 由用户手动按钮触发 | 用户控制决策时机 |
 | 5 | 加权计算在代码中执行，不交给 LLM | 避免 LLM 算术错误导致分数不稳定 |
+| 6 | 维度用 stable `id`（snake_case）对齐，`name` 仅展示 | 防止 LLM 近义词/空格/标点导致 name 匹配失败 |
+| 7 | 每个维度附带 `description` + `rubric` | 减少 LLM 主观评分漂移，让同一份简历多次打分更稳定 |
