@@ -211,6 +211,18 @@ type CandidateAssessment struct {
 
 ### 3.4 Report 相关（internal/model/report.go）
 
+Report 新增 `DecisionPending` 字段：
+
+```diff
+type Report struct {
+    JobTitle        string         `json:"job_title"`
+    JobType         JobType        `json:"job_type"`
++   DecisionPending bool           `json:"decision_pending"`
+    Rankings        []Ranking      `json:"rankings"`
+    Recommendation  Recommendation `json:"recommendation"`
+}
+```
+
 Ranking 新增 `Rationale` 字段：
 
 ```diff
@@ -477,11 +489,44 @@ WHERE id = <candidate_id>
 
 ### 6.7 GET /report 变更
 
-Decision Agent 跑过后，`GET /api/v1/jobs/{jobID}/report` 直接读库返回：
+`GET /api/v1/jobs/{jobID}/report` **始终返回 rankings**，行为按是否已决策区分：
 
-- 从 candidate 表读取 `tier`、`overall_score`、`decision` JSON
-- Report 的 rankings 来自 `decision.rationale`
-- 如果没有跑过 Decision Agent → 返回 `200` 但 rankings 为空 + `"decision_pending": true`
+**未决策时**：
+- 从 candidate 表读取所有 completed 候选人
+- 按 `overall_score`（加权分）降序排列
+- `tier` = `"pending"`，`rationale` = `""`
+- 响应额外带 `"decision_pending": true`
+- 前端可展示「客观分排行榜」，梯队处显示「待决策」
+
+**已决策时**：
+- 从 candidate 表的 `decision` JSON 读取 rank、final_tier、rationale
+- 用 Decision Agent 的值覆盖 ranking 对应字段
+- `"decision_pending": false`
+- 前端展示完整排名 + 梯队 + 决策理由
+
+```json
+// 未决策时的 Report 响应
+{
+  "job_title": "高级推荐算法工程师",
+  "job_type": "tech",
+  "decision_pending": true,
+  "rankings": [
+    {
+      "rank": 1,
+      "name": "张三",
+      "scores": { "resume_match": 83.5, "dimension_scores": [...], "overall": 83 },
+      "tier": "pending",
+      "rationale": "",
+      "strengths": ["..."],
+      "risks": ["..."],
+      ...
+    }
+  ],
+  "recommendation": { "first_tier": [], "second_tier": [], "third_tier": [], "summary": "" }
+}
+```
+
+这样用户不点按钮也能看到客观分排行，点按钮后获得 AI 综合梯队和理由。
 
 ### 6.8 Orchestrator 变更
 
@@ -602,11 +647,12 @@ interface Ranking {
 - 调用 `POST /api/v1/jobs/{jobID}/decide`
 - Loading 状态，完成后刷新页面
 
-### 7.7 Report 页签 — 决策后
+### 7.7 Report 页签
 
-- 排名表新增「决策理由」列（rationale 文本，可截断展开）
-- 梯队卡片中的候选人标签可点击查看详情
-- 未决策时显示空状态：「尚未进行综合决策，请点击上方按钮开始」
+- **始终显示排名表**：未决策时按加权分排序，tier 列显示「待决策」；已决策时显示 Decision Agent 的 rank/tier/rationale
+- 排名表新增「决策理由」列（rationale 文本，未决策时为空）
+- 梯队卡片：未决策时全部为空，已决策后显示 Decision Agent 的分组
+- 未决策时顶部提示：「当前为加权分临时排名，点击「开始决策」生成 AI 综合评估」
 
 ### 7.8 状态轮询
 
