@@ -112,8 +112,12 @@ func (h *Handler) GetReport(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// 未决策时按加权分降序临时排序
-	if decisionPending {
+	// 排序：已决策按 rank 升序，未决策按加权分降序
+	if !decisionPending {
+		sort.Slice(rankings, func(i, j int) bool {
+			return rankings[i].Rank < rankings[j].Rank
+		})
+	} else {
 		sort.Slice(rankings, func(i, j int) bool {
 			return rankings[i].Scores.Overall > rankings[j].Scores.Overall
 		})
