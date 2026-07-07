@@ -283,7 +283,7 @@ func TestEvaluateSingle_Success(t *testing.T) {
 	job := &model.Job{Title: "后端", Type: model.JobTypeTech, Description: "Go 工程师"}
 	candidate := &model.Candidate{Name: "测试", ResumeText: "5年 Go 经验"}
 
-	assessment := orch.EvaluateSingle(context.Background(), job, candidate)
+	assessment := orch.EvaluateSingle(context.Background(), job, candidate, nil)
 
 	if assessment.Resume == nil {
 		t.Fatal("expected Resume result")
@@ -295,7 +295,7 @@ func TestEvaluateSingle_Success(t *testing.T) {
 		t.Fatal("expected TechReview result for tech job")
 	}
 	if assessment.Resume.MatchScore != 85 {
-		t.Fatalf("expected match_score 85, got %d", assessment.Resume.MatchScore)
+		t.Fatalf("expected match_score 85, got %v", assessment.Resume.MatchScore)
 	}
 }
 
@@ -314,7 +314,7 @@ func TestEvaluateSingle_NonTechSkipsReview(t *testing.T) {
 	job := &model.Job{Title: "运营", Type: model.JobTypeNonTech, Description: "运营专员"}
 	candidate := &model.Candidate{Name: "测试", ResumeText: "3年运营经验"}
 
-	assessment := orch.EvaluateSingle(context.Background(), job, candidate)
+	assessment := orch.EvaluateSingle(context.Background(), job, candidate, nil)
 
 	if assessment.TechReview != nil {
 		t.Fatal("expected no TechReview for non-tech job")

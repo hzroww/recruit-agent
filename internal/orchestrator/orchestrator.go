@@ -61,7 +61,7 @@ func (o *Orchestrator) Run(ctx context.Context, req *model.EvaluateRequest) (*mo
 	for i := range req.Candidates {
 		i := i // capture loop variable
 		g.Go(func() error {
-			assessment := o.evaluateCandidate(gCtx, &req.Job, &req.Candidates[i], isTech)
+			assessment := o.evaluateCandidate(gCtx, &req.Job, &req.Candidates[i], isTech, nil)
 			mu.Lock()
 			assessments[i] = assessment
 			mu.Unlock()
@@ -92,13 +92,17 @@ func (o *Orchestrator) Run(ctx context.Context, req *model.EvaluateRequest) (*mo
 // EvaluateSingle evaluates a single candidate without running the Decision Agent.
 // This is used for async per-candidate evaluation — the caller stores the
 // returned CandidateAssessment and aggregates rankings later.
-func (o *Orchestrator) EvaluateSingle(ctx context.Context, job *model.Job, candidate *model.Candidate) *model.CandidateAssessment {
-	return o.evaluateCandidate(ctx, job, candidate, job.Type == model.JobTypeTech)
+func (o *Orchestrator) EvaluateSingle(
+	ctx context.Context, job *model.Job, candidate *model.Candidate,
+	dimensions []model.ScoringDimension,
+) *model.CandidateAssessment {
+	return o.evaluateCandidate(ctx, job, candidate, job.Type == model.JobTypeTech, dimensions)
 }
 
 // evaluateCandidate runs the per-candidate pipeline.
 func (o *Orchestrator) evaluateCandidate(
-	ctx context.Context, job *model.Job, candidate *model.Candidate, isTech bool,
+	ctx context.Context, job *model.Job, candidate *model.Candidate,
+	isTech bool, dimensions []model.ScoringDimension,
 ) *model.CandidateAssessment {
 	assessment := &model.CandidateAssessment{CandidateName: candidate.Name}
 
@@ -106,6 +110,7 @@ func (o *Orchestrator) evaluateCandidate(
 	resumeInput := &agent.AgentInput{
 		JobDescription: job.Description,
 		ResumeText:     candidate.ResumeText,
+		Dimensions:     dimensions,
 	}
 	resumeOut, err := o.resumeAgent.Evaluate(ctx, resumeInput)
 	if err != nil {
@@ -165,6 +170,59 @@ func (o *Orchestrator) evaluateCandidate(
 	}
 
 	return assessment
+}
+
+// MakeDecision calls the Decision Agent to produce final rankings and tiers
+// for a set of already-evaluated candidates. Unlike the private makeDecision
+// helper used by Run, this is invoked on-demand (e.g. via a "决策" button)
+// once all candidates in a job have completed their per-candidate evaluation.
+func (o *Orchestrator) MakeDecision(
+	ctx context.Context,
+	job *model.Job,
+	assessments []*model.CandidateAssessment,
+) (*model.Report, error) {
+	valid := make([]*model.CandidateAssessment, 0, len(assessments))
+	for _, a := range assessments {
+		if a != nil && a.Resume != nil {
+			valid = append(valid, a)
+		}
+	}
+	if len(valid) == 0 {
+		return nil, fmt.Errorf("no valid candidate assessments")
+	}
+
+	type decisionPayload struct {
+		Job        model.Job                    `json:"job"`
+		Dimensions []model.ScoringDimension      `json:"dimensions,omitempty"`
+		Candidates []*model.CandidateAssessment  `json:"candidates"`
+	}
+	payload := decisionPayload{Job: *job, Candidates: valid}
+
+	allJSON, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("marshal assessments: %w", err)
+	}
+
+	out, err := o.decisionAgent.Evaluate(ctx, &agent.AgentInput{
+		JobDescription: job.Description,
+		ResumeText:     string(allJSON),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("decision agent: %w", err)
+	}
+
+	if out.Report == nil {
+		return &model.Report{
+			JobTitle:        job.Title,
+			JobType:         job.Type,
+			DecisionPending: true,
+		}, nil
+	}
+
+	out.Report.JobTitle = job.Title
+	out.Report.JobType = job.Type
+	out.Report.DecisionPending = false
+	return out.Report, nil
 }
 
 // makeDecision calls the Decision Agent. If it fails, we degrade gracefully

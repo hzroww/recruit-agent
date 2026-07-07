@@ -36,7 +36,7 @@ func TestResumeAgent_Success(t *testing.T) {
 		t.Fatal("expected resume result, got nil")
 	}
 	if output.Resume.MatchScore != 85 {
-		t.Errorf("expected match_score 85, got %d", output.Resume.MatchScore)
+		t.Errorf("expected match_score 85, got %v", output.Resume.MatchScore)
 	}
 	if len(output.Resume.Skills) != 2 {
 		t.Errorf("expected 2 skills, got %d", len(output.Resume.Skills))
