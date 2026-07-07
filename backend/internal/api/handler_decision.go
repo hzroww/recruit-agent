@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -67,7 +68,10 @@ func (h *Handler) Decide(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	ctx := r.Context()
+	// 用独立的 background context，避免前端 HTTP 超时取消 LLM 调用
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
 	report, err := h.orch.MakeDecision(ctx, agentJob, assessments)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "decision failed, please retry")
