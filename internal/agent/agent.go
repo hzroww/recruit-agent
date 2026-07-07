@@ -14,10 +14,11 @@ type Agent interface {
 
 // AgentInput 是 Orchestrator 传给 Agent 的输入
 type AgentInput struct {
-	JobDescription    string              `json:"job_description"`
-	ResumeText        string              `json:"resume_text,omitempty"`
-	StructuredResume  *model.ResumeResult `json:"structured_resume,omitempty"`
-	PortfolioTexts    []string            `json:"portfolio_texts,omitempty"`
+	JobDescription   string                   `json:"job_description"`
+	ResumeText       string                   `json:"resume_text,omitempty"`
+	StructuredResume *model.ResumeResult      `json:"structured_resume,omitempty"`
+	PortfolioTexts   []string                 `json:"portfolio_texts,omitempty"`
+	Dimensions       []model.ScoringDimension `json:"dimensions,omitempty"`
 }
 
 // AgentOutput 是 Agent 返回的统一输出
