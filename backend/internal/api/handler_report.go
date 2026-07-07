@@ -5,11 +5,14 @@ import (
 	"net/http"
 	"sort"
 
-	agentmodel "muilAgent/internal/model"
 	backendmodel "muilAgent/backend/internal/model"
+	agentmodel "muilAgent/internal/model"
 )
 
 // GetReport 处理 GET /api/v1/jobs/{jobID}/report
+//
+// Decision Agent 运行前（decision_pending = true）：按加权 overall_score 临时排序。
+// Decision Agent 运行后（decision_pending = false）：按 Decision Agent 给出的 rank 排序。
 func (h *Handler) GetReport(w http.ResponseWriter, r *http.Request) {
 	jobID := r.PathValue("jobID")
 	userID := getUserID(r)
@@ -21,12 +24,19 @@ func (h *Handler) GetReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var candidates []backendmodel.CandidateModel
-	if result := h.db.Where("job_id = ? AND status = ?", job.ID, "completed").Find(&candidates); result.Error != nil {
-		writeError(w, http.StatusInternalServerError, "failed to fetch candidates")
-		return
+	h.db.Where("job_id = ? AND status = ?", job.ID, "completed").Find(&candidates)
+
+	decisionPending := true
+	for _, c := range candidates {
+		if c.Decision == nil {
+			continue
+		}
+		var dr agentmodel.DecisionResult
+		if json.Unmarshal(c.Decision, &dr) == nil && dr.FinalTier != "" {
+			decisionPending = false
+		}
 	}
 
-	// 组装排名
 	rankings := make([]agentmodel.Ranking, 0, len(candidates))
 	for _, c := range candidates {
 		var assessment agentmodel.CandidateAssessment
@@ -34,13 +44,26 @@ func (h *Handler) GetReport(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		score := 0
-		tier := "third"
-		if c.OverallScore != nil {
-			score = *c.OverallScore
+		var dr *agentmodel.DecisionResult
+		if c.Decision != nil {
+			var d agentmodel.DecisionResult
+			if err := json.Unmarshal(c.Decision, &d); err == nil && d.FinalTier != "" {
+				dr = &d
+			}
 		}
-		if c.Tier != "" {
-			tier = c.Tier
+
+		score := 0
+		tier := "pending"
+		rationale := ""
+		rank := 0
+
+		if dr != nil {
+			score = dr.OverallScore
+			tier = dr.FinalTier
+			rationale = dr.Rationale
+			rank = dr.Rank
+		} else if c.OverallScore != nil {
+			score = *c.OverallScore
 		}
 
 		techDepth := ""
@@ -48,20 +71,21 @@ func (h *Handler) GetReport(w http.ResponseWriter, r *http.Request) {
 			techDepth = assessment.TechReview.DepthRating
 		}
 
-		strengths := []string{}
-		risks := []string{}
+		strengths := safeSlice(assessment.Resume, func(res *agentmodel.ResumeResult) []string { return res.Highlights })
+		risks := safeSlice(assessment.Resume, func(res *agentmodel.ResumeResult) []string { return res.Concerns })
+		focus := safeSlice(assessment.Interview, func(iv *agentmodel.InterviewResult) []string { return iv.ScoreDimensions })
+
+		var dimensionScores []agentmodel.DimensionScore
+		resumeMatch := float64(score)
 		if assessment.Resume != nil {
-			strengths = assessment.Resume.Highlights
-			risks = assessment.Resume.Concerns
+			dimensionScores = assessment.Resume.DimensionScores
+			resumeMatch = assessment.Resume.MatchScore
 		}
-		if strengths == nil {
-			strengths = []string{}
-		}
-		if risks == nil {
-			risks = []string{}
+		if dimensionScores == nil {
+			dimensionScores = []agentmodel.DimensionScore{}
 		}
 
-		questions := []agentmodel.Question{}
+		var questions []agentmodel.Question
 		if assessment.Interview != nil {
 			questions = append(questions, assessment.Interview.TechQuestions...)
 			questions = append(questions, assessment.Interview.BehaviorQuestions...)
@@ -70,52 +94,48 @@ func (h *Handler) GetReport(w http.ResponseWriter, r *http.Request) {
 			questions = []agentmodel.Question{}
 		}
 
-		focus := []string{}
-		if assessment.Interview != nil {
-			focus = assessment.Interview.ScoreDimensions
-		}
-		if focus == nil {
-			focus = []string{}
-		}
-
 		rankings = append(rankings, agentmodel.Ranking{
+			Rank: rank,
 			Name: c.Name,
 			Scores: agentmodel.ScoreBreakdown{
-				ResumeMatch: score,
-				TechDepth:   techDepth,
-				Overall:     score,
+				ResumeMatch:     resumeMatch,
+				DimensionScores: dimensionScores,
+				TechDepth:       techDepth,
+				Overall:         score,
 			},
-			Tier:           tier,
-			Strengths:      strengths,
-			Risks:          risks,
-			InterviewFocus: focus,
+			Tier:            tier,
+			Rationale:       rationale,
+			Strengths:       strengths,
+			Risks:           risks,
+			InterviewFocus:  focus,
 			CustomQuestions: questions,
 		})
 	}
 
-	// 按分数降序排序
-	sort.Slice(rankings, func(i, j int) bool {
-		return rankings[i].Scores.Overall > rankings[j].Scores.Overall
-	})
-
-	// 设置排名和分梯队
-	firstTier := []string{}
-	secondTier := []string{}
-	thirdTier := []string{}
-	for i := range rankings {
-		rankings[i].Rank = i + 1
-		switch rankings[i].Tier {
-		case "first":
-			firstTier = append(firstTier, rankings[i].Name)
-		case "second":
-			secondTier = append(secondTier, rankings[i].Name)
-		default:
-			thirdTier = append(thirdTier, rankings[i].Name)
+	// 未决策时按加权分降序临时排序
+	if decisionPending {
+		sort.Slice(rankings, func(i, j int) bool {
+			return rankings[i].Scores.Overall > rankings[j].Scores.Overall
+		})
+		for i := range rankings {
+			rankings[i].Rank = i + 1
 		}
 	}
 
-	summary := "暂无候选人，请先上传简历"
-	if len(rankings) > 0 {
+	// 收集梯队（仅在决策完成后展示）
+	firstTier, secondTier, thirdTier := []string{}, []string{}, []string{}
+	summary := ""
+	if !decisionPending {
+		for _, rk := range rankings {
+			switch rk.Tier {
+			case "first":
+				firstTier = append(firstTier, rk.Name)
+			case "second":
+				secondTier = append(secondTier, rk.Name)
+			default:
+				thirdTier = append(thirdTier, rk.Name)
+			}
+		}
 		summary = "建议优先面试第一梯队候选人"
 		if len(firstTier) > 0 {
 			names := ""
@@ -130,9 +150,10 @@ func (h *Handler) GetReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	report := agentmodel.Report{
-		JobTitle: job.Title,
-		JobType:  agentmodel.JobType(job.Type),
-		Rankings: rankings,
+		JobTitle:        job.Title,
+		JobType:         agentmodel.JobType(job.Type),
+		DecisionPending: decisionPending,
+		Rankings:        rankings,
 		Recommendation: agentmodel.Recommendation{
 			FirstTier:  firstTier,
 			SecondTier: secondTier,
@@ -142,4 +163,16 @@ func (h *Handler) GetReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, report)
+}
+
+// safeSlice 从可能为 nil 的指针中安全提取字符串切片，避免返回 null JSON 数组
+func safeSlice[T any](ptr *T, getter func(*T) []string) []string {
+	if ptr == nil {
+		return []string{}
+	}
+	s := getter(ptr)
+	if s == nil {
+		return []string{}
+	}
+	return s
 }

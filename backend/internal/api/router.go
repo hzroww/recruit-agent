@@ -36,6 +36,7 @@ func NewRouter(db *gorm.DB, orch *orchestrator.Orchestrator, jdAgent *agent.JDAn
 
 	// Report
 	mux.HandleFunc("GET /api/v1/jobs/{jobID}/report", h.GetReport)
+	mux.HandleFunc("POST /api/v1/jobs/{jobID}/decide", h.Decide)
 
 	// Health
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
