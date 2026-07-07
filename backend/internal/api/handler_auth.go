@@ -9,13 +9,15 @@ import (
 
 	"muilAgent/backend/internal/auth"
 	backendmodel "muilAgent/backend/internal/model"
+	"muilAgent/internal/agent"
 	"muilAgent/internal/orchestrator"
 )
 
 // Handler serves the recruitment evaluation HTTP API.
 type Handler struct {
-	db   *gorm.DB
-	orch *orchestrator.Orchestrator
+	db      *gorm.DB
+	orch    *orchestrator.Orchestrator
+	jdAgent *agent.JDAnalysisAgent
 }
 
 // Register handles POST /api/v1/auth/register

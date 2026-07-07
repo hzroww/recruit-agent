@@ -5,13 +5,15 @@ import (
 
 	"gorm.io/gorm"
 
+	"muilAgent/internal/agent"
 	"muilAgent/internal/orchestrator"
 )
 
-func NewRouter(db *gorm.DB, orch *orchestrator.Orchestrator) http.Handler {
+func NewRouter(db *gorm.DB, orch *orchestrator.Orchestrator, jdAgent *agent.JDAnalysisAgent) http.Handler {
 	h := &Handler{
-		db:   db,
-		orch: orch,
+		db:      db,
+		orch:    orch,
+		jdAgent: jdAgent,
 	}
 
 	mux := http.NewServeMux()

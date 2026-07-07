@@ -35,12 +35,13 @@ func main() {
 	interviewAgent := agent.NewInterviewAgent(llmClient)
 	techReviewAgent := agent.NewTechReviewAgent(llmClient)
 	decisionAgent := agent.NewDecisionAgent(llmClient)
+	jdAnalysisAgent := agent.NewJDAnalysisAgent(llmClient)
 
 	// 5. 创建 Orchestrator
 	orch := orchestrator.New(resumeAgent, interviewAgent, techReviewAgent, decisionAgent)
 
 	// 6. 创建路由
-	router := api.NewRouter(database, orch)
+	router := api.NewRouter(database, orch, jdAnalysisAgent)
 
 	// 7. 启动服务
 	port := os.Getenv("PORT")
