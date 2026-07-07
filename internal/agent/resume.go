@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"muilAgent/internal/llm"
@@ -37,8 +38,12 @@ func (a *ResumeAgent) Evaluate(ctx context.Context, input *AgentInput) (*AgentOu
 	}
 
 	// 构建 user message
-	userMsg := fmt.Sprintf("岗位描述：\n%s\n\n候选人简历：\n%s",
-		input.JobDescription, input.ResumeText)
+	userMsg := fmt.Sprintf("岗位描述：\n%s", input.JobDescription)
+	if len(input.Dimensions) > 0 {
+		dimJSON, _ := json.MarshalIndent(input.Dimensions, "", "  ")
+		userMsg += fmt.Sprintf("\n\n评分维度：\n%s", string(dimJSON))
+	}
+	userMsg += fmt.Sprintf("\n\n候选人简历：\n%s", input.ResumeText)
 
 	// 调用 LLM
 	resp, err := a.client.Chat(ctx, []llm.Message{
@@ -55,10 +60,37 @@ func (a *ResumeAgent) Evaluate(ctx context.Context, input *AgentInput) (*AgentOu
 		return nil, fmt.Errorf("parse response: %w\nraw response: %s", err, resp)
 	}
 
+	// 代码计算加权分，避免 LLM 直接给总分导致的不可控偏差
+	if len(input.Dimensions) > 0 {
+		result.MatchScore = computeWeightedScore(result.DimensionScores, input.Dimensions)
+	}
+
 	return &AgentOutput{
 		AgentName: a.Name(),
 		Resume:    &result,
 	}, nil
+}
+
+// computeWeightedScore 按维度权重（自动归一化）计算加权总分
+func computeWeightedScore(scores []model.DimensionScore, dimensions []model.ScoringDimension) float64 {
+	weightMap := make(map[string]float64)
+	totalWeight := 0.0
+	for _, d := range dimensions {
+		totalWeight += d.Weight
+	}
+	if totalWeight == 0 {
+		return 0
+	}
+	for _, d := range dimensions {
+		weightMap[d.ID] = d.Weight / totalWeight
+	}
+	var total float64
+	for _, s := range scores {
+		if w, ok := weightMap[s.ID]; ok {
+			total += float64(s.Score) * w
+		}
+	}
+	return math.Round(total*10) / 10
 }
 
 // extractJSON 从 LLM 返回中提取 JSON（处理可能包裹在 ``` 中的情况）
