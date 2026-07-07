@@ -40,6 +40,9 @@ func (h *Handler) CreateJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 异步分析 JD，生成评分维度
+	analyzeJD(h.db, h.jdAgent, job.ID)
+
 	writeJSON(w, http.StatusCreated, job)
 }
 

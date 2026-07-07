@@ -20,6 +20,12 @@ func (h *Handler) CreateCandidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 检查 JD 分析是否完成
+	if !job.ScoringReady {
+		writeError(w, http.StatusConflict, "job analysis not ready, please wait")
+		return
+	}
+
 	var req backendmodel.CreateCandidateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
