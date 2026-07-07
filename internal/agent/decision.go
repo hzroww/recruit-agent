@@ -30,8 +30,8 @@ func (a *DecisionAgent) Evaluate(ctx context.Context, input *AgentInput) (*Agent
 		return nil, fmt.Errorf("load prompt: %w", err)
 	}
 
-	// input.ResumeText 在这里复用为所有评估结果的 JSON
-	userMsg := fmt.Sprintf("岗位描述：\n%s\n\n所有候选人的评估结果：\n%s",
+	// input.ResumeText 在这里复用为所有候选人的完整评估数据 JSON
+	userMsg := fmt.Sprintf("岗位信息：\n%s\n\n所有候选人的完整评估数据：\n%s",
 		input.JobDescription, input.ResumeText)
 
 	// 调用 LLM
@@ -45,11 +45,11 @@ func (a *DecisionAgent) Evaluate(ctx context.Context, input *AgentInput) (*Agent
 
 	// 解析返回的 Report
 	var report model.Report
-	report.JobTitle = input.JobDescription[:min(50, len(input.JobDescription))]
 	if err := json.Unmarshal([]byte(extractJSON(resp)), &report); err != nil {
 		return nil, fmt.Errorf("parse response: %w\nraw: %s", err, resp)
 	}
 
+	report.DecisionPending = false
 	return &AgentOutput{
 		AgentName: a.Name(),
 		Report:    &report,
